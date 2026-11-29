@@ -51,6 +51,11 @@ class RadioPreference:
     nsa_bands: set[int] = field(default_factory=set)
     net_selection: str = "automatic"
 
+    def allows(self, radio: str) -> bool:
+        """Return whether the modem preference permits this radio technology."""
+        tokens = {token.strip().lower() for token in self.mode.split(",")}
+        return "all" in tokens or radio in tokens
+
     @classmethod
     def from_uiwwand(cls, data: dict[str, Any]) -> "RadioPreference":
         """Create from get-radio-pref result data."""
@@ -64,13 +69,15 @@ class RadioPreference:
 
     def to_uiwwand(self, iccid: str) -> dict[str, Any]:
         """Create set-radio-pref params."""
-        return {
+        params = {
             "iccid": iccid,
             "mode": self.mode,
             "lte_band": format_band_list(self.lte_bands),
             "nr5g_sa_band": format_band_list(self.sa_bands),
-            "nr5g_nsa_band": format_band_list(self.nsa_bands),
         }
+        if self.nsa_bands:
+            params["nr5g_nsa_band"] = format_band_list(self.nsa_bands)
+        return params
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to JSON-compatible data."""
@@ -117,6 +124,7 @@ class SimProfile:
     esim: bool = False
     sa_enabled: bool = True
     nsa_enabled: bool = True
+    lte_enabled: bool = True
     selected_lte_bands: set[int] = field(default_factory=set)
     selected_sa_bands: set[int] = field(default_factory=set)
     selected_nsa_bands: set[int] = field(default_factory=set)
@@ -127,6 +135,14 @@ class SimProfile:
     current_preference: RadioPreference | None = None
     current_preference_placeholder: int | None = None
     last_seen: str | None = None
+
+    @property
+    def has_reported_nsa_bands(self) -> bool:
+        """Return whether a captured modem preference includes an NSA mask."""
+        return bool(
+            self.default_preference.nsa_bands
+            or (self.current_preference and self.current_preference.nsa_bands)
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to JSON-compatible data."""
@@ -148,6 +164,15 @@ class SimProfile:
         last_good_placeholder = data.get("last_good_preference_placeholder")
         current_placeholder = data.get("current_preference_placeholder")
         current_preference = data.get("current_preference")
+        current = (
+            RadioPreference.from_dict(current_preference)
+            if isinstance(current_preference, dict)
+            else None
+        )
+        legacy_lte = (
+            current.allows("lte") if current is not None
+            else bool(data.get("nsa_enabled", True) or not data.get("sa_enabled", True))
+        )
         return cls(
             sim_id=str(data["sim_id"]),
             iccid=str(data["iccid"]),
@@ -159,6 +184,7 @@ class SimProfile:
             esim=bool(data.get("esim", False)),
             sa_enabled=bool(data.get("sa_enabled", True)),
             nsa_enabled=bool(data.get("nsa_enabled", True)),
+            lte_enabled=bool(data.get("lte_enabled", legacy_lte)),
             selected_lte_bands=parse_band_list(data.get("selected_lte_bands")),
             selected_sa_bands=parse_band_list(data.get("selected_sa_bands")),
             selected_nsa_bands=parse_band_list(data.get("selected_nsa_bands")),
@@ -172,11 +198,7 @@ class SimProfile:
                 if last_good_placeholder is not None
                 else None
             ),
-            current_preference=(
-                RadioPreference.from_dict(current_preference)
-                if isinstance(current_preference, dict)
-                else None
-            ),
+            current_preference=current,
             current_preference_placeholder=(
                 int(current_placeholder) if current_placeholder is not None else None
             ),

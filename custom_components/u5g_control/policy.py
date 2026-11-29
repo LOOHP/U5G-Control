@@ -18,12 +18,14 @@ def build_preference(profile: SimProfile, disabled_band: int) -> RadioPreference
     The modem API does not reliably accept an empty SA/NSA mask. A supported,
     locally unused placeholder band is therefore used for disabled modes.
     """
-    if profile.sa_enabled and profile.nsa_enabled:
-        mode = MODE_5G_LTE
-    elif profile.sa_enabled:
-        mode = MODE_5G
-    elif profile.nsa_enabled:
-        mode = MODE_5G_LTE
+    if profile.nsa_enabled and not profile.has_reported_nsa_bands:
+        raise PolicyError("The modem has not reported any 5G NSA bands")
+    if profile.nsa_enabled and not profile.lte_enabled:
+        raise PolicyError("5G NSA requires LTE. Disable 5G NSA before disabling LTE.")
+    if not (profile.lte_enabled or profile.sa_enabled):
+        raise PolicyError("Keep LTE or 5G SA enabled")
+    if profile.sa_enabled or profile.nsa_enabled:
+        mode = MODE_5G_LTE if profile.lte_enabled else MODE_5G
     else:
         mode = MODE_LTE
 
@@ -39,25 +41,29 @@ def build_preference(profile: SimProfile, disabled_band: int) -> RadioPreference
         raise PolicyError(
             f"n{disabled_band} is reserved as the disabled-mode placeholder"
         )
-    if mode != MODE_5G and not profile.selected_lte_bands:
+    if profile.lte_enabled and not profile.selected_lte_bands:
         raise PolicyError("At least one LTE band must remain selected")
 
+    nsa_bands = set()
+    if profile.nsa_enabled:
+        nsa_bands = set(profile.selected_nsa_bands)
+    elif profile.has_reported_nsa_bands:
+        nsa_bands = {disabled_band}
     return RadioPreference(
         mode=mode,
         lte_bands=set(profile.selected_lte_bands),
         sa_bands=set(profile.selected_sa_bands) if profile.sa_enabled else {disabled_band},
-        nsa_bands=set(profile.selected_nsa_bands) if profile.nsa_enabled else {disabled_band},
+        nsa_bands=nsa_bands,
         net_selection="automatic",
     )
 
 
 def infer_mode_flags(preference: RadioPreference, disabled_band: int) -> tuple[bool, bool]:
     """Infer SA/NSA enable flags from a live modem preference."""
-    tokens = {item.strip() for item in preference.mode.split(",")}
-    has_5g = MODE_5G in tokens
-    has_lte = MODE_LTE in tokens
-    sa_enabled = has_5g and preference.sa_bands != {disabled_band}
-    nsa_enabled = has_5g and has_lte and preference.nsa_bands != {disabled_band}
+    has_5g = preference.allows(MODE_5G)
+    has_lte = preference.allows(MODE_LTE)
+    sa_enabled = has_5g and bool(preference.sa_bands - {disabled_band})
+    nsa_enabled = has_5g and has_lte and bool(preference.nsa_bands - {disabled_band})
     return sa_enabled, nsa_enabled
 
 
@@ -97,14 +103,11 @@ def should_apply_sim_profile(
     auto_reapply: bool,
 ) -> bool:
     """Return whether live modem settings must be replaced by this SIM's policy."""
-    return (
-        is_new
-        or (
-            previous_sim_id is not None
-            and previous_sim_id != current_sim_id
-        )
-        or auto_reapply
-    )
+    # The first active SIM establishes the baseline from the live modem.
+    # Rebuilding that preference can change its mode or band masks.
+    if previous_sim_id is None:
+        return False
+    return is_new or previous_sim_id != current_sim_id or auto_reapply
 
 
 def with_band(profile: SimProfile, architecture: str, band: int, enabled: bool) -> SimProfile:
@@ -120,11 +123,7 @@ def with_band(profile: SimProfile, architecture: str, band: int, enabled: bool) 
         bands.discard(band)
 
     if not bands:
-        lte_active = profile.nsa_enabled or not profile.sa_enabled
-        active = (architecture == "lte" and lte_active) or (
-            architecture == "sa" and profile.sa_enabled
-        ) or (architecture == "nsa" and profile.nsa_enabled)
-        if active:
+        if getattr(profile, f"{architecture}_enabled"):
             raise PolicyError(f"Cannot disable the final active {architecture.upper()} band")
 
     return replace(profile, **{attr: bands})

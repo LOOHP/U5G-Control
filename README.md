@@ -12,11 +12,11 @@ The modem hub exposes a Primary SIM select when SIMs have been observed in both 
 
 The modem hub also exposes mirrors of every per-SIM statistics sensor, including roaming, signal measurements, and component carriers. These hub entities automatically follow the currently active SIM, making dashboards and automations independent of SIM failover. The per-SIM Active binary sensor is intentionally not mirrored because the hub already exposes the Active SIM sensor.
 
-Radio preferences are isolated per SIM. Inserting a remembered SIM restores its saved policy. A newly observed SIM starts from the modem baseline captured before the integration's first managed write instead of inheriting the previously inserted SIM's masks.
+Radio preferences are isolated per SIM. The first active SIM captures the modem baseline without changing its radio settings. Inserting a remembered SIM restores its saved policy. A later newly observed SIM starts from the captured baseline instead of inheriting the previously inserted SIM's masks.
 
 Each supported SIM child exposes:
 
-- **Enable 5G SA** and **Enable 5G NSA** switches.
+- **Enable LTE**, **Enable 5G SA**, and **Enable 5G NSA** switches. Use LTE and SA together for LTE fallback with NSA off. NSA requires LTE and is offered only when NSA bands are exposed.
 - Separate switches for the LTE, SA, and NSA bands selected during setup.
 - Carrier, mode, primary band, RSRP, RSRQ, and SINR sensors.
 - Overall signal-bars and signal-percentage sensors using the modem's reported values.

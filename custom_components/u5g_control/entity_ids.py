@@ -12,6 +12,6 @@ def suggested_entity_suffix(suffix: str) -> str:
         architecture, band = parts
         band_prefix = "b" if architecture == "lte" else "n"
         return f"{architecture}_{band_prefix}{band}"
-    if platform == "switch" and detail.startswith("enable_"):
+    if platform == "switch" and detail in {"enable_sa", "enable_nsa"}:
         return f"enable_5g_{detail.removeprefix('enable_')}"
     return detail.replace(":", "_")

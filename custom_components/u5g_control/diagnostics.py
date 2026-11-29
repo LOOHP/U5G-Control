@@ -25,6 +25,7 @@ async def async_get_config_entry_diagnostics(
             "esim": profile.esim,
             "sa_enabled": profile.sa_enabled,
             "nsa_enabled": profile.nsa_enabled,
+            "lte_enabled": profile.lte_enabled,
             "lte_bands": sorted(profile.selected_lte_bands),
             "sa_bands": sorted(profile.selected_sa_bands),
             "nsa_bands": sorted(profile.selected_nsa_bands),

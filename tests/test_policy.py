@@ -30,6 +30,7 @@ def profile() -> SimProfile:
         selected_lte_bands={1, 3, 7, 20},
         selected_sa_bands={1, 7, 28, 78},
         selected_nsa_bands={1, 7, 78},
+        default_preference=RadioPreference(nsa_bands={1, 7, 78}),
     )
 
 
@@ -64,7 +65,19 @@ class PolicyTests(unittest.TestCase):
             (False, True, {3, 20}, {1, 28, 78}, {1, 78}),
         )
 
-    def test_profile_is_applied_on_new_or_changed_sim(self) -> None:
+    def test_first_active_sim_captures_baseline_without_applying_policy(self) -> None:
+        for auto_reapply in (False, True):
+            with self.subTest(auto_reapply=auto_reapply):
+                self.assertFalse(
+                    should_apply_sim_profile(
+                        is_new=True,
+                        previous_sim_id=None,
+                        current_sim_id="sim-a",
+                        auto_reapply=auto_reapply,
+                    )
+                )
+
+    def test_profile_is_applied_on_later_new_or_changed_sim(self) -> None:
         self.assertTrue(
             should_apply_sim_profile(
                 is_new=True,
@@ -105,11 +118,17 @@ class PolicyTests(unittest.TestCase):
 
         item.nsa_enabled = False
         result = build_preference(item, 79)
+        self.assertEqual(result.mode, "5gnr,lte")
+        self.assertEqual(result.nsa_bands, {79})
+
+        item.lte_enabled = False
+        result = build_preference(item, 79)
         self.assertEqual(result.mode, "5gnr")
         self.assertEqual(result.nsa_bands, {79})
 
         item.sa_enabled = False
         item.nsa_enabled = True
+        item.lte_enabled = True
         result = build_preference(item, 79)
         self.assertEqual(result.mode, "5gnr,lte")
         self.assertEqual(result.sa_bands, {79})
@@ -123,6 +142,38 @@ class PolicyTests(unittest.TestCase):
     def test_infer_mode_flags(self) -> None:
         pref = RadioPreference(mode="5gnr,lte", sa_bands={79}, nsa_bands={1, 78})
         self.assertEqual(infer_mode_flags(pref, 79), (False, True))
+
+    def test_backup_retains_lte_fallback_and_omits_unreported_nsa(self) -> None:
+        item = profile()
+        item.nsa_enabled = False
+        item.default_preference.nsa_bands.clear()
+        result = build_preference(item, 79)
+        self.assertEqual(result.mode, "5gnr,lte")
+        self.assertNotIn("nr5g_nsa_band", result.to_uiwwand(item.iccid))
+        self.assertEqual(infer_mode_flags(result, 79), (True, False))
+        item.nsa_enabled = True
+        with self.assertRaisesRegex(PolicyError, "not reported any 5G NSA bands"):
+            build_preference(item, 79)
+
+    def test_lte_cannot_be_disabled_with_nsa_or_without_sa(self) -> None:
+        item = profile()
+        item.lte_enabled = False
+        with self.assertRaisesRegex(PolicyError, "NSA requires LTE"):
+            build_preference(item, 79)
+        item.nsa_enabled = False
+        item.sa_enabled = False
+        with self.assertRaisesRegex(PolicyError, "Keep LTE or 5G SA enabled"):
+            build_preference(item, 79)
+
+    def test_legacy_profile_uses_captured_lte_mode(self) -> None:
+        item = profile()
+        item.nsa_enabled = False
+        for mode, enabled in (("5gnr", False), ("5gnr,lte", True), ("all", True)):
+            with self.subTest(mode=mode):
+                item.current_preference = RadioPreference(mode=mode)
+                stored = item.to_dict()
+                del stored["lte_enabled"]
+                self.assertEqual(SimProfile.from_dict(stored).lte_enabled, enabled)
 
     def test_writable_comparison_ignores_network_selection(self) -> None:
         first = RadioPreference(mode="lte", lte_bands={3, 20}, net_selection="automatic")
@@ -139,6 +190,7 @@ class PolicyTests(unittest.TestCase):
     def test_sa_only_allows_empty_lte_mask(self) -> None:
         item = profile()
         item.nsa_enabled = False
+        item.lte_enabled = False
         item.selected_lte_bands = set()
         result = build_preference(item, 79)
         self.assertEqual(result.mode, "5gnr")
@@ -147,6 +199,7 @@ class PolicyTests(unittest.TestCase):
     def test_sa_only_allows_removing_final_lte_band(self) -> None:
         item = profile()
         item.nsa_enabled = False
+        item.lte_enabled = False
         item.selected_lte_bands = {20}
         changed = with_band(item, "lte", 20, False)
         self.assertEqual(changed.selected_lte_bands, set())

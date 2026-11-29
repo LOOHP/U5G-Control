@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 import asyncio
@@ -239,6 +240,7 @@ class U5GCoordinator(DataUpdateCoordinator[ModemSnapshot]):
                 esim=bool(sim.get("esim", False)),
                 sa_enabled=sa_enabled,
                 nsa_enabled=nsa_enabled,
+                lte_enabled=initial_preference.allows(MODE_LTE),
                 selected_lte_bands=selected_lte_bands,
                 selected_sa_bands=selected_sa_bands,
                 selected_nsa_bands=selected_nsa_bands,
@@ -351,6 +353,7 @@ class U5GCoordinator(DataUpdateCoordinator[ModemSnapshot]):
         sa_enabled, nsa_enabled = infer_mode_flags(preference, placeholder)
         profile.sa_enabled = sa_enabled
         profile.nsa_enabled = nsa_enabled
+        profile.lte_enabled = preference.allows(MODE_LTE)
         profile.selected_lte_bands = set(preference.lte_bands)
         if sa_enabled:
             profile.selected_sa_bands = set(preference.sa_bands) - {
@@ -366,52 +369,49 @@ class U5GCoordinator(DataUpdateCoordinator[ModemSnapshot]):
             profile.sa_enabled = False
 
     async def async_set_mode(self, sim_id: str, architecture: str, enabled: bool) -> None:
-        """Enable or disable SA/NSA for the active SIM."""
-        if not self.is_active(sim_id):
-            raise HomeAssistantError("This SIM is not active")
-        if architecture not in {"sa", "nsa"}:
+        """Enable or disable LTE, SA, or NSA for the active SIM."""
+        if architecture not in {"lte", "sa", "nsa"}:
             raise HomeAssistantError("Unknown radio architecture")
-        profile = self.profile(sim_id)
-        changed = replace(profile, **{f"{architecture}_enabled": enabled})
-        refresh_registration = (
-            architecture == "sa"
-            and enabled
-            and not profile.sa_enabled
-            and profile.nsa_enabled
-        )
-        await self._async_apply_profile(
-            changed, refresh_registration=refresh_registration
-        )
+
+        def update_mode(profile: SimProfile) -> SimProfile:
+            if architecture == "nsa" and enabled and not self.exposed_nsa_bands:
+                raise PolicyError("5G NSA bands are unavailable for this modem")
+            return replace(profile, **{f"{architecture}_enabled": enabled})
+
+        await self._async_apply_profile(sim_id, update_mode)
 
     async def async_set_band(
         self, sim_id: str, architecture: str, band: int, enabled: bool
     ) -> None:
         """Toggle one band and atomically apply the complete mask."""
-        if not self.is_active(sim_id):
-            raise HomeAssistantError("This SIM is not active")
         if architecture in {"sa", "nsa"} and band == self.disabled_band:
             raise HomeAssistantError(
                 f"n{band} is reserved as the disabled-mode placeholder"
             )
-        try:
-            changed = with_band(self.profile(sim_id), architecture, band, enabled)
-        except PolicyError as err:
-            raise HomeAssistantError(str(err)) from err
-        await self._async_apply_profile(changed)
+        await self._async_apply_profile(
+            sim_id, lambda profile: with_band(profile, architecture, band, enabled)
+        )
 
     async def _async_apply_profile(
         self,
-        changed: SimProfile,
-        *,
-        refresh_registration: bool = False,
+        sim_id: str,
+        update_profile: Callable[[SimProfile], SimProfile],
     ) -> None:
         async with self._write_lock:
+            if not self.is_active(sim_id):
+                raise HomeAssistantError("This SIM is not active")
+            old_profile = self.profile(sim_id)
             try:
+                changed = update_profile(old_profile)
                 preference = build_preference(changed, self.disabled_band)
             except PolicyError as err:
                 raise HomeAssistantError(str(err)) from err
 
-            old_profile = self.profile(changed.sim_id)
+            refresh_registration = (
+                changed.sa_enabled
+                and not old_profile.sa_enabled
+                and old_profile.nsa_enabled
+            )
             self.profiles[changed.sim_id] = changed
             self.async_update_listeners()
             parked_preference = None

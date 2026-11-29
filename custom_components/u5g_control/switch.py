@@ -13,15 +13,19 @@ from .entity import U5GSimEntity
 
 
 class U5GModeSwitch(U5GSimEntity, SwitchEntity):
-    """Allow one 5G architecture for a SIM profile."""
+    """Allow one radio mode for a SIM profile."""
 
     def __init__(self, coordinator: U5GCoordinator, sim_id: str, architecture: str) -> None:
         super().__init__(coordinator, sim_id, f"switch:enable_{architecture}")
         self.architecture = architecture
         self._pending_is_on: bool | None = None
         self._pending_token: object | None = None
-        self._attr_name = f"Enable 5G {architecture.upper()}"
-        self._attr_icon = "mdi:signal-5g"
+        if architecture == "lte":
+            self._attr_name = "Enable LTE"
+            self._attr_icon = "mdi:signal-4g"
+        else:
+            self._attr_name = f"Enable 5G {architecture.upper()}"
+            self._attr_icon = "mdi:signal-5g"
 
     @property
     def is_on(self) -> bool:
@@ -109,15 +113,20 @@ class U5GBandSwitch(U5GSimEntity, SwitchEntity):
 
 
 def _sim_switches(coordinator: U5GCoordinator, sim_id: str) -> list[SwitchEntity]:
-    result: list[SwitchEntity] = []
+    result: list[SwitchEntity] = [U5GModeSwitch(coordinator, sim_id, "lte")]
     if coordinator.exposed_sa_bands:
         result.append(U5GModeSwitch(coordinator, sim_id, "sa"))
-    if coordinator.exposed_nsa_bands:
+    nsa_bands = (
+        coordinator.exposed_nsa_bands
+        if coordinator.profile(sim_id).has_reported_nsa_bands
+        else set()
+    )
+    if nsa_bands:
         result.append(U5GModeSwitch(coordinator, sim_id, "nsa"))
     for architecture, bands in (
         ("lte", coordinator.exposed_lte_bands),
         ("sa", coordinator.exposed_sa_bands),
-        ("nsa", coordinator.exposed_nsa_bands),
+        ("nsa", nsa_bands),
     ):
         result.extend(U5GBandSwitch(coordinator, sim_id, architecture, band) for band in sorted(bands))
     return result
