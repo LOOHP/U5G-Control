@@ -71,8 +71,9 @@ class U5GPrimarySimSelect(U5GHubEntity, SelectEntity):
         return (
             super().available
             and self.coordinator.data is not None
-            and bool(self.coordinator.data.sim_config)
-            and len(self.options) >= 2
+            and self._slot(
+                self.coordinator.data.sim_config.get("primary-slot-id")
+            ) is not None
         )
 
     @property
@@ -89,6 +90,10 @@ class U5GPrimarySimSelect(U5GHubEntity, SelectEntity):
         return self._option(slot, self._profiles_by_slot().get(slot))
 
     async def async_select_option(self, option: str) -> None:
+        if not self.available:
+            raise HomeAssistantError("The modem is not reporting a primary SIM slot")
+        if option == self.current_option:
+            return
         for slot_option in self.options:
             if option != slot_option:
                 continue

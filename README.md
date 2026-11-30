@@ -8,7 +8,7 @@ Each configured physical modem is represented as a Home Assistant hub device. Ev
 
 The modem's normalized network MAC address is registered as a Home Assistant device connection, allowing the device registry to associate it with the same physical modem discovered by another integration such as UniFi.
 
-The modem hub exposes a Primary SIM select when SIMs have been observed in both physical slots. Changing it updates the preferred slot, waits for that SIM to become ready, and then restores its saved radio policy. A separate Active SIM sensor reports the SIM actually in use, which may differ from the primary during automatic failover.
+The Primary SIM selector is available when the modem reports a valid primary slot, even with only one known SIM. Changing it updates the preferred slot, waits for that SIM to become ready, and then restores its saved radio policy. A separate Active SIM sensor reports the SIM actually in use, which may differ from the primary during automatic failover.
 
 The modem hub also exposes mirrors of every per-SIM statistics sensor, including roaming, signal measurements, and component carriers. These hub entities automatically follow the currently active SIM, making dashboards and automations independent of SIM failover. The per-SIM Active binary sensor is intentionally not mirrored because the hub already exposes the Active SIM sensor.
 
