@@ -67,6 +67,34 @@ class U5GActiveSimSensor(U5GHubEntity, SensorEntity):
         return "Not connected"
 
 
+class U5GSmsInboxSensor(U5GHubEntity, SensorEntity):
+    """Display the active SIM's recent SMS messages."""
+
+    _attr_name = "SMS Inbox"
+    _attr_icon = "mdi:message-text-outline"
+    _unrecorded_attributes = frozenset({"messages"})
+
+    def __init__(self, coordinator: U5GCoordinator) -> None:
+        super().__init__(coordinator, "sensor:sms_inbox")
+
+    @property
+    def available(self) -> bool:
+        data = self.coordinator.data
+        return super().available and data is not None and data.sms_inbox is not None
+
+    @property
+    def native_value(self) -> int | None:
+        data = self.coordinator.data
+        return len(data.sms_inbox) if data and data.sms_inbox is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        data = self.coordinator.data
+        if not self.available or data is None:
+            return None
+        return {"messages": data.sms_inbox}
+
+
 class U5GHubMirrorSensor(U5GHubEntity, SensorEntity):
     """Mirror one live statistic from whichever SIM is currently active."""
 
@@ -482,7 +510,11 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data.coordinator
-    async_add_entities([U5GActiveSimSensor(coordinator), *_hub_sensors(coordinator)])
+    async_add_entities([
+        U5GActiveSimSensor(coordinator),
+        U5GSmsInboxSensor(coordinator),
+        *_hub_sensors(coordinator),
+    ])
     known: set[str] = set()
 
     @callback

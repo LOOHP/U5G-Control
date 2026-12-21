@@ -16,6 +16,8 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er, 
 
 from .api import ProbeResult, U5GApiError, U5GAuthenticationError, U5GClient
 from .const import (
+    CONF_ALLOW_SMS_SENDING,
+    CONF_ARCHIVE_SMS,
     CONF_AUTO_REAPPLY,
     CONF_DISABLED_BAND,
     CONF_FORGET_SIMS,
@@ -333,6 +335,14 @@ class U5GOptionsFlow(OptionsFlow):
             vol.Required(
                 CONF_AUTO_REAPPLY,
                 default=bool(current.get(CONF_AUTO_REAPPLY, False)),
+            ): bool,
+            vol.Required(
+                CONF_ALLOW_SMS_SENDING,
+                default=current.get(CONF_ALLOW_SMS_SENDING) is True,
+            ): bool,
+            vol.Required(
+                CONF_ARCHIVE_SMS,
+                default=current.get(CONF_ARCHIVE_SMS, True) is True,
             ): bool,
         }
         if self.show_advanced_options:

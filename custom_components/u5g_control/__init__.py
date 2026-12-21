@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from homeassistant.config_entries import ConfigEntry
+import voluptuous as vol
+
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.storage import Store
 
 from .api import U5GClient
 from .const import (
@@ -18,6 +22,8 @@ from .const import (
     CONF_USERNAME,
     DOMAIN,
     PLATFORMS,
+    SMS_STORE_KEY_PREFIX,
+    SMS_STORE_VERSION,
 )
 from .coordinator import U5GCoordinator
 
@@ -28,6 +34,40 @@ class U5GRuntimeData:
 
     client: U5GClient
     coordinator: U5GCoordinator
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register the SMS action for U5G modem devices."""
+    async def send_sms(call: ServiceCall) -> None:
+        device = dr.async_get(hass).async_get(call.data["device_id"])
+        if device is not None:
+            for entry in hass.config_entries.async_entries(DOMAIN):
+                if (
+                    entry.entry_id not in device.config_entries
+                    or entry.state is not ConfigEntryState.LOADED
+                ):
+                    continue
+                coordinator = entry.runtime_data.coordinator
+                if (DOMAIN, coordinator.modem_id) in device.identifiers:
+                    await coordinator.async_send_sms(
+                        call.data["recipient"], call.data["message"]
+                    )
+                    return
+        raise HomeAssistantError("Select a loaded U5G modem hub")
+
+    hass.services.async_register(
+        DOMAIN,
+        "send_sms",
+        send_sms,
+        schema=vol.Schema({
+            vol.Required("device_id"): vol.All(str, vol.Length(min=1)),
+            vol.Required("recipient"): vol.All(
+                str, vol.Match(r"(?:\+[1-9][0-9]{6,14}|[0-9]{3,6})\Z")
+            ),
+            vol.Required("message"): vol.All(str, vol.Match(r"(?s).*\S")),
+        }),
+    )
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -115,6 +155,13 @@ async def async_remove_config_entry_device(
         if f":{sim_id}:" in entity.unique_id:
             entity_registry.async_remove(entity.entity_id)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove locally saved SMS when the modem entry is deleted."""
+    await Store(
+        hass, SMS_STORE_VERSION, f"{SMS_STORE_KEY_PREFIX}.{entry.entry_id}"
+    ).async_remove()
 
 
 async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

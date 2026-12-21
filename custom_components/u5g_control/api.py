@@ -107,10 +107,12 @@ class U5GClient:
             self._connection = await self._connect()
         return self._connection
 
-    async def async_run(self, command: str, stdin: str | None = None) -> str:
+    async def async_run(
+        self, command: str, stdin: str | None = None, *, retry: bool = True
+    ) -> str:
         """Run one fixed command, reconnecting once after transport failure."""
         async with self._lock:
-            for attempt in range(2):
+            for attempt in range(2 if retry else 1):
                 connection = await self._ensure_connection()
                 try:
                     result = await asyncio.wait_for(
@@ -124,16 +126,20 @@ class U5GClient:
                     return str(result.stdout)
                 except (asyncssh.Error, OSError, TimeoutError) as err:
                     await self.async_close()
-                    if attempt:
+                    if attempt or not retry:
                         raise U5GApiError(f"SSH command failed: {err}") from err
             raise U5GApiError("SSH command failed")
 
-    async def async_uiwwand(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def async_uiwwand(
+        self, method: str, params: dict[str, Any] | None = None, *, retry: bool = True
+    ) -> dict[str, Any]:
         """Call the local uiwwand control API."""
         payload: dict[str, Any] = {"method": method}
         if params is not None:
             payload["params"] = params
-        output = await self.async_run("uiwwand-ctl", json.dumps(payload, separators=(",", ":")) + "\n")
+        output = await self.async_run(
+            "uiwwand-ctl", json.dumps(payload, separators=(",", ":")) + "\n", retry=retry
+        )
         response = _extract_json(output)
         if response.get("error"):
             raise U5GApiError(f"uiwwand {method} failed: {response['error']}")

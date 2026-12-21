@@ -18,6 +18,8 @@ from homeassistant.util import dt as dt_util
 
 from .api import U5GApiError, U5GAuthenticationError, U5GClient
 from .const import (
+    CONF_ALLOW_SMS_SENDING,
+    CONF_ARCHIVE_SMS,
     CONF_AUTO_REAPPLY,
     CONF_DISABLED_BAND,
     CONF_LTE_BANDS,
@@ -28,6 +30,8 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     MODE_LTE,
+    SMS_STORE_KEY_PREFIX,
+    SMS_STORE_VERSION,
     STORE_KEY_PREFIX,
     STORE_VERSION,
 )
@@ -45,6 +49,14 @@ from .policy import (
     initial_sim_radio_state,
     should_apply_sim_profile,
     with_band,
+)
+from .sms import (
+    MAX_ARCHIVED_MESSAGES,
+    SmsArchive,
+    SmsMessage,
+    inbox_messages,
+    merge_sms_archive,
+    sms_messages,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -92,10 +104,20 @@ class U5GCoordinator(DataUpdateCoordinator[ModemSnapshot]):
         self._store: Store[dict[str, Any]] = Store(
             hass, STORE_VERSION, f"{STORE_KEY_PREFIX}.{entry.entry_id}"
         )
+        self._sms_store: Store[SmsArchive] = Store(
+            hass, SMS_STORE_VERSION, f"{SMS_STORE_KEY_PREFIX}.{entry.entry_id}",
+            private=True, atomic_writes=True,
+        )
+        self._sms_archive: SmsArchive | None = None
 
     async def async_load(self) -> None:
         """Load remembered SIM profiles."""
         stored = await self._store.async_load() or {}
+        if self.entry.options.get(CONF_ARCHIVE_SMS, True) is True:
+            try:
+                self._sms_archive = await self._sms_store.async_load() or {}
+            except (HomeAssistantError, OSError):
+                _LOGGER.warning("Could not load the saved SMS inbox")
         self.profiles = {
             sim_id: SimProfile.from_dict(value)
             for sim_id, value in stored.get("profiles", {}).items()
@@ -177,11 +199,64 @@ class U5GCoordinator(DataUpdateCoordinator[ModemSnapshot]):
         try:
             async with self._write_lock:
                 snapshot = await self.client.async_get_snapshot()
-                return await self._async_reconcile(snapshot)
+                snapshot = await self._async_reconcile(snapshot)
+                if self.active_sim_id and (iccid := snapshot.sim_state.get("iccid")):
+                    snapshot.sms_inbox = await self._async_sms_inbox(
+                        self.active_sim_id, str(iccid)
+                    )
+                return snapshot
         except U5GAuthenticationError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except U5GApiError as err:
             raise UpdateFailed(str(err)) from err
+
+    async def _async_sms_inbox(self, sim_id: str, iccid: str) -> list[SmsMessage] | None:
+        """Read the modem and merge its inbox into the optional local archive."""
+        messages = None
+        try:
+            async with asyncio.timeout(5):
+                result = await self.client.async_uiwwand("get-sms")
+        except U5GAuthenticationError:
+            raise
+        except (U5GApiError, TimeoutError):
+            pass
+        else:
+            messages = sms_messages(result, iccid)
+
+        if (
+            self._sms_archive is None
+            or self.entry.options.get(CONF_ARCHIVE_SMS, True) is not True
+        ):
+            return inbox_messages(messages) if messages is not None else None
+
+        merged = merge_sms_archive(self._sms_archive, messages or {}, sim_id)
+        if merged != self._sms_archive:
+            try:
+                await self._sms_store.async_save(merged)
+            except (HomeAssistantError, OSError):
+                _LOGGER.warning("Could not save the SMS inbox archive")
+            else:
+                self._sms_archive = merged
+        visible = {key: message for key, message in merged.items() if message["sim_id"] == sim_id}
+        if messages is None and not visible:
+            return None
+        return inbox_messages(visible, MAX_ARCHIVED_MESSAGES)
+
+    async def async_send_sms(self, recipient: str, message: str) -> None:
+        """Send once, only if sending is enabled on this modem."""
+        async with self._write_lock:
+            if self.entry.options.get(CONF_ALLOW_SMS_SENDING) is not True:
+                raise HomeAssistantError("SMS sending is disabled for this modem")
+            if not self.active_sim_id or not self.last_update_success:
+                raise HomeAssistantError("The modem has no available active SIM")
+            try:
+                await self.client.async_uiwwand(
+                    "send-sms", {"to": recipient, "text": message}, retry=False
+                )
+            except U5GApiError:
+                raise HomeAssistantError(
+                    "The modem did not confirm SMS submission. Check before retrying."
+                ) from None
 
     async def _async_reconcile(self, snapshot: ModemSnapshot) -> ModemSnapshot:
         sim = snapshot.sim_state

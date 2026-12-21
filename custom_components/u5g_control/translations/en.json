@@ -54,7 +54,9 @@
         "data": {
           "disabled_band": "Placeholder band used when a mode is disabled",
           "scan_interval": "Polling interval (seconds)",
-          "auto_reapply": "Reapply desired settings after UniFi resets them"
+          "auto_reapply": "Reapply desired settings after UniFi resets them",
+          "allow_sms_sending": "Allow sending SMS (carrier charges may apply)",
+          "archive_sms": "Save received SMS in Home Assistant"
         }
       },
       "bands": {

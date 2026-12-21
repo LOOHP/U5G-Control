@@ -12,6 +12,12 @@ The Primary SIM selector is available when the modem reports a valid primary slo
 
 The modem hub also exposes mirrors of every per-SIM statistics sensor, including roaming, signal measurements, and component carriers. These hub entities automatically follow the currently active SIM, making dashboards and automations independent of SIM failover. The per-SIM Active binary sensor is intentionally not mirrored because the hub already exposes the Active SIM sensor.
 
+By default, **SMS Inbox** saves up to 100 recent messages per modem across restarts and modem inbox clears. The sensor shows messages for the active SIM in its `messages` attribute. Inspect it under **Developer tools → States** or use it in a dashboard. Saving starts with messages the modem still reports. Message content is excluded from Recorder history and integration diagnostics, but saved messages can be included in Home Assistant backups.
+
+Turn off **Save received SMS in Home Assistant** in the modem's **Configure** options to stop saving and show only the latest 20 messages still on the modem. Previously saved messages remain on disk and reappear if saving is turned back on. Removing the integration entry deletes its local archive.
+
+**Allow sending SMS** is off by default for each modem. To send, enable it under the modem's **Configure** options and call `u5g_control.send_sms` with the modem hub, an international phone number or 3–6 digit carrier short code, and the message. Quote the recipient in YAML so it is passed as text. Carrier charges may apply. If the modem does not confirm submission, check before retrying to avoid duplicate messages.
+
 Radio preferences are isolated per SIM. The first active SIM captures the modem baseline without changing its radio settings. Inserting a remembered SIM restores its saved policy. A later newly observed SIM starts from the captured baseline instead of inheriting the previously inserted SIM's masks.
 
 Each supported SIM child exposes:

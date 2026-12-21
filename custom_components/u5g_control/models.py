@@ -215,4 +215,5 @@ class ModemSnapshot:
     radio_status: dict[str, Any]
     sim_config: dict[str, Any] = field(default_factory=dict)
     modem_info: dict[str, str] = field(default_factory=dict)
+    sms_inbox: list[dict[str, str | int]] | None = field(default=None, repr=False)
 

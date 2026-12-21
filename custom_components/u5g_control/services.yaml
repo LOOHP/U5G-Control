@@ -1,0 +1,24 @@
+send_sms:
+  name: Send SMS
+  description: Send an SMS through a U5G modem with SMS sending enabled. Carrier charges may apply.
+  fields:
+    device_id:
+      name: Modem
+      description: The U5G modem hub to send from.
+      required: true
+      selector:
+        device:
+          filter:
+            - integration: u5g_control
+    recipient:
+      name: Recipient
+      description: International phone number with a leading plus sign, or a 3–6 digit carrier short code. Enter short codes as text.
+      required: true
+      selector:
+        text:
+    message:
+      name: Message
+      required: true
+      selector:
+        text:
+          multiline: true
