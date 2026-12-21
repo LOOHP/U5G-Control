@@ -16,6 +16,7 @@ from .carrier import carrier_downlink_width_mhz, carrier_uplink_width_mhz
 from .coordinator import U5GCoordinator
 from .entity import U5GHubEntity, U5GSimEntity
 from .radio_status import (
+    carrier_name,
     current_mode,
     lte_measurement,
     rounded_measurement,
@@ -30,6 +31,12 @@ def _status(coordinator: U5GCoordinator) -> dict[str, Any]:
 def _active_status(coordinator: U5GCoordinator) -> dict[str, Any]:
     """Return live radio status only while a SIM is active."""
     return _status(coordinator) if coordinator.active_sim_id else {}
+
+
+def _carrier_name(coordinator: U5GCoordinator, status: dict[str, Any]) -> str | None:
+    snapshot = coordinator.data
+    sim_spn = snapshot.sim_state.get("spn") if snapshot else None
+    return carrier_name(status, sim_spn)
 
 
 def _component_carrier(
@@ -320,7 +327,7 @@ class U5GSimSensor(U5GSimEntity, SensorEntity):
 def _sim_sensors(coordinator: U5GCoordinator, sim_id: str) -> list[SensorEntity]:
     sensors: list[SensorEntity] = [
         U5GModeSensor(coordinator, sim_id),
-        U5GSimSensor(coordinator, sim_id, "carrier", "Carrier", "mdi:radio-tower", lambda s: s.get("registered-spn")),
+        U5GSimSensor(coordinator, sim_id, "carrier", "Carrier", "mdi:radio-tower", lambda s: _carrier_name(coordinator, s)),
         U5GSimSensor(coordinator, sim_id, "primary_band", "Primary band", "mdi:sine-wave", lambda s: s.get("band-class")),
         U5GSimSensor(coordinator, sim_id, "signal_bars", "Signal bars", "mdi:signal", lambda s: s.get("signal-bars"), missing_value="Not connected"),
         U5GSimSensor(coordinator, sim_id, "signal_percentage", "Signal percentage", "mdi:signal", lambda s: s.get("signal-percent"), PERCENTAGE, missing_value="Not connected"),
@@ -413,7 +420,7 @@ def _hub_sensors(coordinator: U5GCoordinator) -> list[SensorEntity]:
     """Create modem-device sensors which follow the currently active SIM."""
     sensors: list[SensorEntity] = [
         U5GHubMirrorSensor(coordinator, "mode", "Mode", "mdi:signal-5g", current_mode),
-        U5GHubMirrorSensor(coordinator, "carrier", "Carrier", "mdi:radio-tower", lambda s: s.get("registered-spn")),
+        U5GHubMirrorSensor(coordinator, "carrier", "Carrier", "mdi:radio-tower", lambda s: _carrier_name(coordinator, s)),
         U5GHubMirrorSensor(coordinator, "primary_band", "Primary band", "mdi:sine-wave", lambda s: s.get("band-class")),
         U5GHubMirrorSensor(coordinator, "signal_bars", "Signal bars", "mdi:signal", lambda s: s.get("signal-bars")),
         U5GHubMirrorSensor(coordinator, "signal_percentage", "Signal percentage", "mdi:signal", lambda s: s.get("signal-percent"), PERCENTAGE),

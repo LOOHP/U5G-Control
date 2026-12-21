@@ -54,6 +54,16 @@ def sa_is_active(status: dict[str, Any]) -> bool:
     return current_mode(status) == "5G SA"
 
 
+def carrier_name(status: dict[str, Any], sim_spn: object) -> str | None:
+    """Use the registered network name, with a home-network SIM fallback."""
+    registered = status.get("registered-spn")
+    if isinstance(registered, str) and registered.strip():
+        return registered.strip()
+    if roaming_is_active(status) is False and isinstance(sim_spn, str):
+        return sim_spn.strip() or None
+    return None
+
+
 def nsa_is_active(status: dict[str, Any]) -> bool:
     """Return whether 5G non-standalone is currently active."""
     return current_mode(status) == "5G NSA"
